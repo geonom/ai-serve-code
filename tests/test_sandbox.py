@@ -1,6 +1,8 @@
 """The sandbox for real (code_plugin/sandbox.py, bubblewrap): what code inside can and can't do. Skipped where the
 sandbox can't run (not Linux, no bwrap)."""
+import ast
 import os
+import pathlib
 import time
 
 import pytest
@@ -35,13 +37,18 @@ async def test_no_home_folder_and_no_secrets(monkeypatch):
     monkeypatch.setenv("SOME_SECRET", "s3cr3t")
     home = os.path.expanduser("~")
     r = await run("import os, pathlib\n"
-                  f"print(os.path.exists({home!r}), os.path.exists('/mnt'), os.path.exists('/root'))\n"
+                  f"print(os.path.exists({home + '/.ssh'!r}), os.path.exists('/mnt'), os.path.exists('/root'))\n"
                   "print(sorted(os.environ))\n"
-                  "print(pathlib.Path.home())")
+                  "print(pathlib.Path.home())\n"
+                  f"print(sorted(os.listdir({home!r})) if os.path.isdir({home!r}) else [])")
     lines = r.stdout.splitlines()
     assert lines[0] == "False False False"
     assert "SOME_SECRET" not in lines[1] and "s3cr3t" not in r.stdout
     assert lines[2] == "/work"
+    # the home folder shows nothing -- except, when Python itself lives there (uv's own Python), the one path to it
+    on_the_way = {pathlib.Path(f).relative_to(home).parts[0] for f in S._python_folders(S.VENV / "bin" / "python")
+                  if f.startswith(home + os.sep)}
+    assert set(ast.literal_eval(lines[3])) <= on_the_way
 
 
 async def test_only_the_workspace_is_writable():
@@ -127,3 +134,21 @@ async def test_a_symlinked_folder_is_not_followed_when_collecting_files(tmp_path
                   "open('made.txt', 'w').write('mine')")
     assert [f["path"] for f in r.files] == ["made.txt"]
     assert "secret" not in str(r.files)
+
+
+def test_every_folder_on_the_way_to_python_is_bound(tmp_path):
+    # Found in CI 2026-12-11: uv's own Python is reached through a symlinked folder (cpython-3.12-linux -> cpython-
+    # 3.12.16-linux); binding only the final folder left the venv's link dangling inside the sandbox.
+    real = tmp_path / "cpython-3.12.16" / "bin"
+    real.mkdir(parents=True)
+    (real / "python3.12").write_text("")
+    (tmp_path / "cpython-3.12").symlink_to(tmp_path / "cpython-3.12.16")
+    venv_bin = tmp_path / "venv" / "bin"
+    venv_bin.mkdir(parents=True)
+    (venv_bin / "python").symlink_to(tmp_path / "cpython-3.12" / "bin" / "python3.12")
+    folders = S._python_folders(venv_bin / "python")
+    assert str(tmp_path / "cpython-3.12") in folders and str(tmp_path / "cpython-3.12.16") in folders
+
+
+def test_a_python_under_usr_needs_no_extra_folder():
+    assert not any(f == "/usr" or f.startswith("/usr/") for f in S._python_folders(pathlib.Path("/usr/bin/python3")))

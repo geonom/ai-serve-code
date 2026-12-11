@@ -112,12 +112,38 @@ def _bwrap_args(workdir: Path) -> List[str]:
         if os.path.exists(f):
             args += ["--ro-bind", f, f]
     args += ["--remount-ro", "/etc"]
-    # a Python that lives outside /usr (uv's, pyenv's ...): its install folder read-only, at the same place
-    real_python = Path(os.path.realpath(VENV / "bin" / "python"))
-    base = real_python.parent.parent
-    if not str(real_python).startswith("/usr/"):
-        args += ["--ro-bind", str(base), str(base)]
+    # a Python that lives outside /usr (uv's, pyenv's ...): its install folders read-only, at the same places
+    for folder in _python_folders(VENV / "bin" / "python"):
+        args += ["--ro-bind", folder, folder]
     return args
+
+
+def _python_folders(python: Path) -> List[str]:
+    """The folders the venv's python link passes through on its way to the real interpreter, outside /usr: each
+    link target's install folder (<prefix>/bin/python -> <prefix>), and symlinked folders on the way together with
+    their targets. Found in CI 2026-12-11: uv reaches its own Python through a symlinked folder
+    (cpython-3.12-linux -> cpython-3.12.16-linux); binding only the final folder left the link dangling inside."""
+    found: List[str] = []
+
+    def add(path: str) -> None:
+        path = os.path.normpath(path)
+        if (os.path.isabs(path) and path != "/usr" and not path.startswith("/usr/") and len(Path(path).parts) >= 3
+                and os.path.exists(path) and path not in found):
+            found.append(path)
+
+    current = str(python)
+    for _ in range(40):                       # a link chain, never a loop
+        if not os.path.islink(current):
+            break
+        target = os.readlink(current)
+        current = os.path.normpath(os.path.join(os.path.dirname(current), target))
+        add(str(Path(current).parent.parent))
+        for ancestor in Path(current).parents:
+            if ancestor.is_symlink():
+                add(str(ancestor))
+                add(os.path.realpath(ancestor))
+    add(str(Path(os.path.realpath(python)).parent.parent))
+    return found
 
 
 async def run(files: Dict[str, str], argv: List[str], timeout_s: int,
