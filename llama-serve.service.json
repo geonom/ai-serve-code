@@ -1,0 +1,20 @@
+{
+  "id": "code",
+  "name": "Code sandbox",
+  "description": "Runs Python code and its tests in a sandbox (no network, no home folder, limits) -- an agent tool, so the assistant can write, test and improve small programs.",
+  "command": ["./run.sh"],
+  "env": {"PORT": "{port}"},
+  "port": 8100,
+  "bind": "127.0.0.1",
+  "match": ["code_plugin.app"],
+  "health_path": "/health",
+  "status_path": "/plugin/status",
+  "category": "tools",
+  "icon": "branch",
+  "identity": "none",
+  "maturity": "alpha",
+  "ui": false,
+  "provides": {
+    "tools": {"mcp": "/mcp", "status": "/plugin/status", "gpu": "none"}
+  }
+}

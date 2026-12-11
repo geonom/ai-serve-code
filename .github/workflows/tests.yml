@@ -1,0 +1,33 @@
+# The plugin's tests for every push: on Linux with the real sandbox (bubblewrap), on an Apple Silicon Mac without it
+# (the sandbox tests skip there -- no sandbox on macOS yet).
+name: tests
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      AI_SERVE_CORE: ${{ github.workspace }}/.ai-serve-core
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: geonom/ai-serve
+          path: .ai-serve-core
+      - uses: astral-sh/setup-uv@v10.3.2   # exact version: setup-uv publishes no floating major tags since v8
+      - name: bubblewrap (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q bubblewrap
+          # Ubuntu's runners restrict unprivileged user namespaces through AppArmor; bubblewrap needs them
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+      - run: |
+          uv venv --python 3.12 .venv
+          uv pip install --python .venv/bin/python -r requirements-dev.txt
+          CODE_PLUGIN_VENV=$PWD/.venv .venv/bin/python -m pytest -q
