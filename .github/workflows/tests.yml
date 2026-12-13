@@ -1,5 +1,5 @@
-# The plugin's tests for every push: on Linux with the real sandbox (bubblewrap), on an Apple Silicon Mac without it
-# (the sandbox tests skip there -- no sandbox on macOS yet).
+# The plugin's tests for every push, both with the real sandbox: bubblewrap on Linux, sandbox-exec on an Apple Silicon
+# Mac. When the Mac's tests fail, what Seatbelt denied is printed (the system log).
 name: tests
 on: [push, pull_request, workflow_dispatch]
 permissions:
@@ -30,4 +30,8 @@ jobs:
       - run: |
           uv venv --python 3.12 .venv
           uv pip install --python .venv/bin/python -r requirements-dev.txt
-          CODE_PLUGIN_VENV=$PWD/.venv .venv/bin/python -m pytest -q
+      - run: |
+          CODE_PLUGIN_VENV=$PWD/.venv .venv/bin/python -m pytest -q --durations=8
+      - name: what the sandbox denied (macOS, on failure)
+        if: failure() && runner.os == 'macOS'
+        run: log show --last 10m --style compact --predicate 'eventMessage CONTAINS "deny(" AND (eventMessage CONTAINS "python" OR eventMessage CONTAINS "sandbox-exec")' | sed 's/.*violation\] //' | sort | uniq -c | sort -rn | head -80

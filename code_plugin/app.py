@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import sys
 import time
 from typing import Any, Dict, Optional
 
@@ -80,6 +81,8 @@ async def call_tool(name: Any, args: Any) -> Dict[str, Any]:
             _state["last"] = time.time()
     data = {"exit_code": r.exit_code, "timed_out": r.timed_out, "seconds": r.seconds, "stdout": r.stdout,
             "stderr": r.stderr, "files": r.files, "output_cut": r.output_cut}
+    if r.stopped:
+        data["stopped"] = r.stopped                       # macOS: the run passed its memory or process limit
     # a program that fails is a normal result (the agent reads why) -- only refusals are tool errors
     return _result(data)
 
@@ -146,9 +149,13 @@ async def health():
 @app.get("/plugin/status")
 async def status():
     why = S.available()
-    limits = "processes and memory capped" if why is None and await S._scope_works() else \
-        "memory capped, no process cap (no systemd user scope)"
+    if sys.platform == "darwin":
+        sandbox = "sandbox-exec (macOS), no network; processes and memory watched"
+    else:
+        limits = "processes and memory capped" if why is None and await S._scope_works() else \
+            "memory capped, no process cap (no systemd user scope)"
+        sandbox = f"bubblewrap, no network; {limits}"
     return {"busy": _state["busy"] > 0, "ready": why is None,
-            "facts": [{"label": "Sandbox", "value": why or f"bubblewrap, no network; {limits}"},
+            "facts": [{"label": "Sandbox", "value": why or sandbox},
                       {"label": "Runs", "value": str(_state["runs"])}],
             "workers": []}
